@@ -59,7 +59,14 @@ public class ClientConfig {
     }
 
     public ClientConfig copy() {
-        return new ClientConfig(new HashMap<>(this.root), this.userAgent, this.visitorData, this.name);
+        return new ClientConfig(deepCopy(this.root), this.userAgent, this.visitorData, this.name);
+    }
+
+    // nested maps must be copied too, otherwise per-request fields end up in the shared BASE_CONFIG.
+    private static Map<String, Object> deepCopy(@NotNull Map<String, Object> source) {
+        Map<String, Object> copy = new HashMap<>(source);
+        copy.replaceAll((key, value) -> value instanceof Map ? deepCopy((Map<String, Object>) value) : value);
+        return copy;
     }
 
     public ClientConfig withClientName(@NotNull String name) {

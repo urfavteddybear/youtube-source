@@ -271,6 +271,10 @@ public interface Client {
         return null;
     }
 
+    /**
+     * Fetches the tokens for the given video. Clients are shared between tracks, so implementations
+     * must keep the result per thread; formats have to be loaded on the thread that called this.
+     */
     default void preparePlayback(@NotNull YoutubeAudioSourceManager source,
                                  @NotNull HttpInterface httpInterface,
                                  @NotNull String videoId) throws IOException {

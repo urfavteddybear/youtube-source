@@ -20,7 +20,7 @@ public class WebEmbedded extends Web {
         .withUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
         .withUserField("lockedSafetyMode", false);
 
-    protected volatile String visitorData;
+    protected final ThreadLocal<String> visitorData = new ThreadLocal<>();
 
     public WebEmbedded() {
         super(ClientOptions.DEFAULT);
@@ -39,13 +39,13 @@ public class WebEmbedded extends Web {
     public void preparePlayback(@NotNull YoutubeAudioSourceManager source,
                                 @NotNull HttpInterface httpInterface,
                                 @NotNull String videoId) throws java.io.IOException {
-        visitorData = source.getVisitorData();
-        RemotePoToken.Result result = visitorData == null ? null : source.generatePoToken(httpInterface, visitorData);
+        visitorData.set(source.getVisitorData());
+        RemotePoToken.Result result = visitorData.get() == null ? null : source.generatePoToken(httpInterface, visitorData.get());
         if (result == null) {
-            poToken = null;
+            poToken.set(null);
         } else {
-            poToken = result.getPoToken();
-            visitorData = result.getContentBinding();
+            poToken.set(result.getPoToken());
+            visitorData.set(result.getContentBinding());
         }
     }
 
@@ -53,11 +53,11 @@ public class WebEmbedded extends Web {
     @NotNull
     public ClientConfig getBaseClientConfig(@NotNull HttpInterface httpInterface) {
         ClientConfig config = BASE_CONFIG.copy();
-        if (visitorData != null) {
-            config.withVisitorData(visitorData);
+        if (visitorData.get() != null) {
+            config.withVisitorData(visitorData.get());
         }
-        if (poToken != null) {
-            config.putOnceAndJoin(config.getRoot(), "serviceIntegrityDimensions").put("poToken", poToken);
+        if (poToken.get() != null) {
+            config.putOnceAndJoin(config.getRoot(), "serviceIntegrityDimensions").put("poToken", poToken.get());
         }
         return config;
     }

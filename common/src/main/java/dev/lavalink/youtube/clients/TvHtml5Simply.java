@@ -25,8 +25,8 @@ public class TvHtml5Simply extends StreamingNonMusicClient {
             .withRootField("attestationRequest", new HashMap<String, Object>() {{ put("omitBotguardData", true); }});
 
     protected ClientOptions options;
-    private volatile String poToken;
-    private volatile String visitorData;
+    private final ThreadLocal<String> poToken = new ThreadLocal<>();
+    private final ThreadLocal<String> visitorData = new ThreadLocal<>();
 
     public TvHtml5Simply() {
         this(ClientOptions.DEFAULT);
@@ -40,13 +40,13 @@ public class TvHtml5Simply extends StreamingNonMusicClient {
     @NotNull
     protected ClientConfig getBaseClientConfig(@NotNull HttpInterface httpInterface) {
         ClientConfig config = BASE_CONFIG.copy();
-        if (visitorData != null) {
-            config.withVisitorData(visitorData);
+        if (visitorData.get() != null) {
+            config.withVisitorData(visitorData.get());
         }
-        if (poToken != null) {
+        if (poToken.get() != null) {
             Map<String, Object> serviceIntegrityDimensions = config.putOnceAndJoin(
                 config.getRoot(), "serviceIntegrityDimensions");
-            serviceIntegrityDimensions.put("poToken", poToken);
+            serviceIntegrityDimensions.put("poToken", poToken.get());
         }
         return config;
     }
@@ -54,19 +54,19 @@ public class TvHtml5Simply extends StreamingNonMusicClient {
     @Override
     public void preparePlayback(@NotNull YoutubeAudioSourceManager source, @NotNull HttpInterface httpInterface,
                                 @NotNull String videoId) throws java.io.IOException {
-        visitorData = source.getVisitorData();
-        RemotePoToken.Result result = visitorData == null ? null : source.generatePoToken(httpInterface, visitorData);
+        visitorData.set(source.getVisitorData());
+        RemotePoToken.Result result = visitorData.get() == null ? null : source.generatePoToken(httpInterface, visitorData.get());
         if (result == null) {
-            poToken = null;
+            poToken.set(null);
         } else {
-            poToken = result.getPoToken();
-            visitorData = result.getContentBinding();
+            poToken.set(result.getPoToken());
+            visitorData.set(result.getContentBinding());
         }
     }
 
     @Override
     public String getPoToken() {
-        return poToken;
+        return poToken.get();
     }
 
     @Override

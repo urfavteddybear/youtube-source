@@ -45,9 +45,9 @@ public class Tv extends StreamingNonMusicClient {
         .withClientField("clientVersion", "7.20260707.07.00");
 
     protected ClientOptions options;
-    protected volatile String poToken;
-    protected volatile String visitorData;
-    protected volatile String requestLivingRoomPoTokenId;
+    protected final ThreadLocal<String> poToken = new ThreadLocal<>();
+    protected final ThreadLocal<String> visitorData = new ThreadLocal<>();
+    protected final ThreadLocal<String> requestLivingRoomPoTokenId = new ThreadLocal<>();
     protected volatile boolean oauthPlayback;
 
     public Tv() {
@@ -67,26 +67,26 @@ public class Tv extends StreamingNonMusicClient {
     @NotNull
     protected ClientConfig getBaseClientConfig(@NotNull HttpInterface httpInterface) {
         ClientConfig config = BASE_CONFIG.copy().withUserAgent(USER_AGENT);
-        if (visitorData != null) {
-            config.withVisitorData(visitorData);
+        if (visitorData.get() != null) {
+            config.withVisitorData(visitorData.get());
         }
-        if (requestLivingRoomPoTokenId != null) {
+        if (requestLivingRoomPoTokenId.get() != null) {
             Map<String, Object> context = config.putOnceAndJoin(config.getRoot(), "context");
             Map<String, Object> client = config.putOnceAndJoin(context, "client");
-            client.put("tvAppInfo", Collections.singletonMap("livingRoomPoTokenId", requestLivingRoomPoTokenId));
+            client.put("tvAppInfo", Collections.singletonMap("livingRoomPoTokenId", requestLivingRoomPoTokenId.get()));
         }
-        if (poToken != null) {
-            config.putOnceAndJoin(config.getRoot(), "serviceIntegrityDimensions").put("poToken", poToken);
+        if (poToken.get() != null) {
+            config.putOnceAndJoin(config.getRoot(), "serviceIntegrityDimensions").put("poToken", poToken.get());
         }
         return config;
     }
 
     @Override
     protected boolean preferSabrPlayback() {
-        if (oauthPlayback && requestLivingRoomPoTokenId == null) {
+        if (oauthPlayback && requestLivingRoomPoTokenId.get() == null) {
             return false;
         }
-        return poToken != null;
+        return poToken.get() != null;
     }
 
     private static void fetchLivingRoomPoTokenId(@NotNull HttpInterface httpInterface) {
@@ -127,30 +127,31 @@ public class Tv extends StreamingNonMusicClient {
 
         log.debug("Preparing TVHTML5 playback with {}", oauthPlayback ? "OAuth" : "visitor data and PoToken");
 
-        visitorData = source.getVisitorData();
+        visitorData.set(source.getVisitorData());
 
         if (oauthPlayback) {
             fetchLivingRoomPoTokenId(httpInterface);
-            RemotePoToken.Result result = source.generatePoToken(httpInterface, livingRoomPoTokenId);
+            String bindingId = livingRoomPoTokenId; // another track may refresh the field meanwhile
+            RemotePoToken.Result result = source.generatePoToken(httpInterface, bindingId);
 
             if (result != null) {
-                poToken = result.getPoToken();
-                requestLivingRoomPoTokenId = livingRoomPoTokenId;
-                log.debug("TVHTML5 Living Room PoToken generated for playback with binding: {}", livingRoomPoTokenId);
+                poToken.set(result.getPoToken());
+                requestLivingRoomPoTokenId.set(bindingId);
+                log.debug("TVHTML5 Living Room PoToken generated for playback with binding: {}", bindingId);
             } else {
-                poToken = null;
-                requestLivingRoomPoTokenId = null;
+                poToken.set(null);
+                requestLivingRoomPoTokenId.set(null);
             }
         } else {
-            requestLivingRoomPoTokenId = null;
-            RemotePoToken.Result result = source.generatePoToken(httpInterface, visitorData);
+            requestLivingRoomPoTokenId.set(null);
+            RemotePoToken.Result result = source.generatePoToken(httpInterface, visitorData.get());
 
             if (result != null) {
-                poToken = result.getPoToken();
-                visitorData = result.getContentBinding();
+                poToken.set(result.getPoToken());
+                visitorData.set(result.getContentBinding());
                 log.debug("TVHTML5 visitor bound PoToken generated for playback");
             } else {
-                poToken = null;
+                poToken.set(null);
             }
         }
     }
@@ -183,7 +184,7 @@ public class Tv extends StreamingNonMusicClient {
     @Override
     @Nullable
     public String getPoToken() {
-        return poToken;
+        return poToken.get();
     }
 
     @Override

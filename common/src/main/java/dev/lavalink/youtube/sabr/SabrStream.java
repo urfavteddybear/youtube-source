@@ -50,6 +50,7 @@ public class SabrStream extends SeekableInputStream {
     // A hard cap to guard against pathological request loops that never make progress.
     private static final int MAX_REQUESTS = 10000;
     private static final int MAX_EMPTY_RESPONSES = 5;
+    private static final int MAX_EMPTY_RESPONSES_UNATTESTED = 2;
     private static final long EMPTY_RESPONSE_DELAY_MS = 500;
     private static final long MAX_BACKOFF_MS = 10_000;
     // The reported duration can be slightly longer than the audio.
@@ -234,9 +235,12 @@ public class SabrStream extends SeekableInputStream {
             return;
         }
 
-        if (++emptyResponses >= MAX_EMPTY_RESPONSES) {
-            throw new IOException("SABR server stopped sending media at " + downloadedDurationMs + " of " + durationMs
-                + " ms (protection status " + streamProtectionStatus + ", request " + requestCount + ")");
+        // No point in waiting for long if the poToken was not accepted (yet), the listener would hear the gap.
+        int maxEmptyResponses = streamProtectionStatus >= 2 ? MAX_EMPTY_RESPONSES_UNATTESTED : MAX_EMPTY_RESPONSES;
+
+        if (++emptyResponses >= maxEmptyResponses) {
+            throw new SabrException("SABR server stopped sending media at " + downloadedDurationMs + " of " + durationMs
+                + " ms (protection status " + streamProtectionStatus + ", request " + requestCount + ")", null);
         }
 
         nextRequestTime = Math.max(nextRequestTime, System.currentTimeMillis() + emptyResponses * EMPTY_RESPONSE_DELAY_MS);
@@ -262,14 +266,14 @@ public class SabrStream extends SeekableInputStream {
             try {
                 return executeRequest();
             } catch (SabrFatalException e) {
-                throw new IOException(e.getMessage(), e);
+                throw new SabrException(e.getMessage(), e);
             } catch (IOException e) {
                 lastError = e;
                 log.debug("SABR request attempt {} failed: {}", attempt + 1, e.getMessage());
             }
         }
 
-        throw lastError != null ? lastError : new IOException("SABR request failed");
+        throw new SabrException("SABR request failed: " + lastError.getMessage(), lastError);
     }
 
     /**

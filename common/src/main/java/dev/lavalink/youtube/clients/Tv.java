@@ -36,6 +36,8 @@ public class Tv extends StreamingNonMusicClient {
     private static final String TV_URL = "https://www.youtube.com/tv";
     private static final long SESSION_REFRESH_INTERVAL = TimeUnit.HOURS.toMillis(1);
 
+    private static final long SABR_SUSPENSION = TimeUnit.HOURS.toMillis(1);
+
     private static volatile String livingRoomPoTokenId;
     private static volatile long lastSessionUpdate = -1;
 
@@ -49,6 +51,7 @@ public class Tv extends StreamingNonMusicClient {
     protected final ThreadLocal<String> visitorData = new ThreadLocal<>();
     protected final ThreadLocal<String> requestLivingRoomPoTokenId = new ThreadLocal<>();
     protected volatile boolean oauthPlayback;
+    private volatile long sabrSuspendedUntil;
 
     public Tv() {
         this(ClientOptions.DEFAULT);
@@ -79,6 +82,17 @@ public class Tv extends StreamingNonMusicClient {
             config.putOnceAndJoin(config.getRoot(), "serviceIntegrityDimensions").put("poToken", poToken.get());
         }
         return config;
+    }
+
+    @Override
+    public boolean suspendSabr() {
+        // Without an account there is no direct format to fall back to.
+        if (!oauthPlayback) {
+            return false;
+        }
+
+        sabrSuspendedUntil = System.currentTimeMillis() + SABR_SUSPENSION;
+        return true;
     }
 
     @Override
@@ -122,6 +136,13 @@ public class Tv extends StreamingNonMusicClient {
     public void preparePlayback(@NotNull YoutubeAudioSourceManager source,
                                 @NotNull HttpInterface httpInterface,
                                 @NotNull String videoId) throws IOException {
+
+        if (System.currentTimeMillis() < sabrSuspendedUntil) {
+            poToken.set(null);
+            visitorData.set(null);
+            requestLivingRoomPoTokenId.set(null);
+            return;
+        }
 
         oauthPlayback = source.getOauth2Handler().isEnabled();
 

@@ -43,7 +43,7 @@ public class ClientException extends RuntimeException {
 
         if (throwable.getCause() != null && maxDepth > 0) {
             printer.println();
-            printer.print("Caused by: ");
+            printer.print("Caused by: " + throwable.getCause());
             writeException(printer, throwable.getCause(), maxDepth - 1);
         }
     }

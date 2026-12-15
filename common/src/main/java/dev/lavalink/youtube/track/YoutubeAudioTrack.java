@@ -18,6 +18,7 @@ import dev.lavalink.youtube.cipher.ScriptExtractionException;
 import dev.lavalink.youtube.clients.skeleton.Client;
 import dev.lavalink.youtube.sabr.FormatId;
 import dev.lavalink.youtube.sabr.SabrClientInfo;
+import dev.lavalink.youtube.sabr.SabrException;
 import dev.lavalink.youtube.sabr.SabrStream;
 import dev.lavalink.youtube.track.format.StreamFormat;
 import dev.lavalink.youtube.track.format.TrackFormats;
@@ -119,7 +120,20 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
         httpInterface.getContext().setAttribute(Client.OAUTH_CLIENT_ATTRIBUTE, client.supportsOAuth());
 
         try {
-          processWithClient(localExecutor, httpInterface, client, 0);
+          try {
+            processWithClient(localExecutor, httpInterface, client, 0);
+          } catch (Exception e) {
+            SabrException sabrException = ExceptionTools.findDeepException(e, SabrException.class);
+
+            if (sabrException == null || !client.suspendSabr()) {
+              throw e;
+            }
+
+            log.warn("SABR playback of {} with client {} failed, continuing with a direct format: {}",
+                getIdentifier(), client.getIdentifier(), sabrException.getMessage());
+            httpInterface.getContext().setAttribute(Client.OAUTH_CLIENT_ATTRIBUTE, client.supportsOAuth());
+            processWithClient(localExecutor, httpInterface, client, 0);
+          }
           return;
         } catch (CannotBeLoaded e) {
           throw e;
@@ -165,6 +179,11 @@ public class YoutubeAudioTrack extends DelegatedAudioTrack {
 
     if (format == null) {
       throw new FriendlyException("No supported format found", Severity.SUSPICIOUS, null);
+    }
+
+    // A previous attempt failed after playback had started, continue where it stopped.
+    if (streamPosition == 0 && localExecutor.getPosition() > 0) {
+      localExecutor.setPosition(localExecutor.getPosition());
     }
 
     if (format.isSabr()) {

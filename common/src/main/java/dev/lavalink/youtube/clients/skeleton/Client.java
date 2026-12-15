@@ -266,6 +266,14 @@ public interface Client {
         return false;
     }
 
+    /**
+     * Called when a SABR stream of this client was cut off by the server.
+     * @return true if the client now loads direct formats instead, so that playback can be continued with it.
+     */
+    default boolean suspendSabr() {
+        return false;
+    }
+
     @Nullable
     default String getPoToken() {
         return null;

@@ -49,6 +49,11 @@ public class SabrStream extends SeekableInputStream {
     private static final int ENABLED_TRACK_TYPES_AUDIO_ONLY = 1;
     // A hard cap to guard against pathological request loops that never make progress.
     private static final int MAX_REQUESTS = 10000;
+    private static final int MAX_EMPTY_RESPONSES = 5;
+    private static final long EMPTY_RESPONSE_DELAY_MS = 500;
+    private static final long MAX_BACKOFF_MS = 10_000;
+    // The reported duration can be slightly longer than the audio.
+    private static final long END_TOLERANCE_MS = 5_000;
 
     private final HttpInterface httpInterface;
     private final byte[] ustreamerConfig;
@@ -64,9 +69,12 @@ public class SabrStream extends SeekableInputStream {
     private boolean finished;
     private int requestNumber;
     private int requestCount;
+    private int emptyResponses;
+    private long nextRequestTime;
 
     private long durationMs;
     private long downloadedDurationMs;
+    private long endSegmentNumber;
 
     // Per-stream SABR state.
     private boolean formatInitialized;
@@ -189,22 +197,61 @@ public class SabrStream extends SeekableInputStream {
     }
 
     private void fetchNextBatch() throws IOException {
-        if (downloadedDurationMs >= durationMs || requestCount >= MAX_REQUESTS) {
+        if (isComplete() || requestCount >= MAX_REQUESTS) {
             finished = true;
             return;
         }
+
+        waitForNextRequest();
 
         long bytesBefore = buffer.length();
         long durationBefore = downloadedDurationMs;
         boolean redirected = executeRequestWithRetry();
 
-        if (!redirected && buffer.length() == bytesBefore && downloadedDurationMs == durationBefore) {
-            // No progress was made and we weren't redirected; assume the stream has ended.
-            finished = true;
+        if (buffer.length() != bytesBefore || downloadedDurationMs != durationBefore) {
+            emptyResponses = 0;
+        } else if (!redirected) {
+            handleEmptyResponse();
         }
 
-        if (downloadedDurationMs >= durationMs) {
+        if (isComplete()) {
             finished = true;
+        }
+    }
+
+    private boolean isComplete() {
+        return downloadedDurationMs >= durationMs
+            || (endSegmentNumber > 0 && downloadedSegments.contains((int) endSegmentNumber));
+    }
+
+    /**
+     * The server also answers without media when it wants us to wait or only updates the session,
+     * so this is only the end of the stream if (nearly) everything was downloaded.
+     */
+    private void handleEmptyResponse() throws IOException {
+        if (durationMs == Long.MAX_VALUE || durationMs - downloadedDurationMs < END_TOLERANCE_MS) {
+            finished = true;
+            return;
+        }
+
+        if (++emptyResponses >= MAX_EMPTY_RESPONSES) {
+            throw new IOException("SABR server stopped sending media at " + downloadedDurationMs + " of " + durationMs
+                + " ms (protection status " + streamProtectionStatus + ", request " + requestCount + ")");
+        }
+
+        nextRequestTime = Math.max(nextRequestTime, System.currentTimeMillis() + emptyResponses * EMPTY_RESPONSE_DELAY_MS);
+    }
+
+    private void waitForNextRequest() throws IOException {
+        long delay = nextRequestTime - System.currentTimeMillis();
+
+        if (delay > 0) {
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                // Lavaplayer interrupts on seek and stop, and looks for this cause.
+                throw new IOException("Interrupted while waiting for the next SABR request", e);
+            }
         }
     }
 
@@ -276,11 +323,6 @@ public class SabrStream extends SeekableInputStream {
 
         boolean redirected = !serverAbrStreamingUrl.toString().equals(urlBefore) && buffer.length() == bytesBefore;
 
-        // Once media headers have been processed the cached buffered ranges are stale and must be rebuilt.
-        if (buffer.length() != bytesBefore) {
-            cachedBufferedRanges = null;
-        }
-
         return redirected;
     }
 
@@ -340,6 +382,7 @@ public class SabrStream extends SeekableInputStream {
     private void handleFormatInitialization(@NotNull byte[] data) {
         FormatInitializationMetadata metadata = FormatInitializationMetadata.parse(new ProtoReader(data));
         formatInitialized = true;
+        endSegmentNumber = metadata.endSegmentNumber;
 
         long computed = metadata.durationMs();
         if (computed > 0) {
@@ -356,6 +399,10 @@ public class SabrStream extends SeekableInputStream {
             if (reader.getFieldNumber() == 7) {
                 // playback_cookie, stored as raw bytes to echo back in the next request.
                 playbackCookie = reader.readBytes();
+            } else if (reader.getFieldNumber() == 4) {
+                long backoffMs = Math.min(reader.readVarint(), MAX_BACKOFF_MS);
+                log.debug("SABR server asked to wait {} ms", backoffMs);
+                nextRequestTime = System.currentTimeMillis() + backoffMs;
             } else {
                 reader.skip();
             }
@@ -538,6 +585,8 @@ public class SabrStream extends SeekableInputStream {
         downloadedSegments.add(segment.segmentNumber);
         downloadedDurationMs += segment.header.effectiveDurationMs();
         lastMediaHeaders.add(segment.header);
+        // Stale now. Done here so it also happens if the rest of the response fails to parse.
+        cachedBufferedRanges = null;
     }
     //</editor-fold>
 

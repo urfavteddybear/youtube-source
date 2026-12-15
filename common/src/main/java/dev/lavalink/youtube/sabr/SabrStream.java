@@ -38,8 +38,8 @@ import java.util.Set;
  * reconstruct a continuous (fragmented MP4 or WebM) byte stream that Lavaplayer's container readers
  * can consume.</p>
  *
- * <p>The reconstructed bytes are retained in memory so that arbitrary (including backwards) seeks are
- * supported without re-downloading. For audio this is a few megabytes at most.</p>
+ * <p>The reconstructed bytes are retained in a {@link SabrBuffer} so that arbitrary (including backwards)
+ * seeks are supported without re-downloading.</p>
  */
 public class SabrStream extends SeekableInputStream {
     private static final Logger log = LoggerFactory.getLogger(SabrStream.class);
@@ -57,7 +57,7 @@ public class SabrStream extends SeekableInputStream {
     private final FormatId audioFormatId;
     private final boolean drcEnabled;
 
-    private final ChunkedByteBuffer buffer = new ChunkedByteBuffer();
+    private final SabrBuffer buffer = new SabrBuffer();
 
     private URI serverAbrStreamingUrl;
     private long readPos;
@@ -168,8 +168,9 @@ public class SabrStream extends SeekableInputStream {
     }
 
     @Override
-    public void close() {
-        // Nothing to release; the HTTP interface lifecycle is owned by the caller.
+    public void close() throws IOException {
+        // The HTTP interface lifecycle is owned by the caller.
+        buffer.close();
     }
     //</editor-fold>
 
@@ -284,7 +285,7 @@ public class SabrStream extends SeekableInputStream {
     }
 
     //<editor-fold desc="UMP part handling">
-    private void handlePart(int type, @NotNull byte[] data) {
+    private void handlePart(int type, @NotNull byte[] data) throws IOException {
         try {
             dispatchPart(type, data);
         } catch (SabrFatalException e) {
@@ -297,7 +298,7 @@ public class SabrStream extends SeekableInputStream {
         }
     }
 
-    private void dispatchPart(int type, @NotNull byte[] data) {
+    private void dispatchPart(int type, @NotNull byte[] data) throws IOException {
         switch (type) {
             case UmpReader.FORMAT_INITIALIZATION_METADATA:
                 handleFormatInitialization(data);
@@ -513,7 +514,7 @@ public class SabrStream extends SeekableInputStream {
         segment.data.write(data, 1, data.length - 1);
     }
 
-    private void handleMediaEnd(@NotNull byte[] data) {
+    private void handleMediaEnd(@NotNull byte[] data) throws IOException {
         if (data.length < 1) {
             return;
         }
@@ -697,61 +698,6 @@ public class SabrStream extends SeekableInputStream {
     private static class SabrFatalException extends RuntimeException {
         SabrFatalException(String message) {
             super(message);
-        }
-    }
-
-    /**
-     * A growable byte buffer composed of discrete chunks, supporting random-access reads. Avoids the
-     * repeated full-array reallocation of a single backing array as the stream grows.
-     */
-    private static class ChunkedByteBuffer {
-        private final List<byte[]> chunks = new ArrayList<>();
-        private long length;
-
-        void append(@NotNull byte[] chunk) {
-            if (chunk.length == 0) {
-                return;
-            }
-
-            chunks.add(chunk);
-            length += chunk.length;
-        }
-
-        long length() {
-            return length;
-        }
-
-        byte get(long position) {
-            long remaining = position;
-            for (byte[] chunk : chunks) {
-                if (remaining < chunk.length) {
-                    return chunk[(int) remaining];
-                }
-                remaining -= chunk.length;
-            }
-            throw new IndexOutOfBoundsException("Position " + position + " out of bounds (length " + length + ")");
-        }
-
-        void copyTo(long position, @NotNull byte[] dest, int destOffset, int count) {
-            long remaining = position;
-            int written = 0;
-
-            for (byte[] chunk : chunks) {
-                if (written >= count) {
-                    break;
-                }
-
-                if (remaining >= chunk.length) {
-                    remaining -= chunk.length;
-                    continue;
-                }
-
-                int chunkOffset = (int) remaining;
-                int toCopy = Math.min(count - written, chunk.length - chunkOffset);
-                System.arraycopy(chunk, chunkOffset, dest, destOffset + written, toCopy);
-                written += toCopy;
-                remaining = 0;
-            }
         }
     }
 }

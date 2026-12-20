@@ -88,6 +88,42 @@ public class SabrFallbackTest {
     }
 
     @Test
+    public void networkFailureDoesNotSuspendSabr() throws Exception {
+        byte[] file = readFile();
+        byte[] sabrResponse = cutOffSabrResponse(file);
+        AtomicInteger sabrRequests = new AtomicInteger();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/sabr", exchange -> {
+            while (exchange.getRequestBody().read() != -1) ;
+            if (sabrRequests.getAndIncrement() == 0) {
+                exchange.sendResponseHeaders(200, sabrResponse.length);
+                exchange.getResponseBody().write(sabrResponse);
+            }
+            // later requests get no response at all, like a dropped connection
+            exchange.close();
+        });
+        server.start();
+
+        AudioPlayerManager manager = new DefaultAudioPlayerManager();
+
+        try {
+            CutOffClient client = new CutOffClient("http://127.0.0.1:" + server.getAddress().getPort(), file.length);
+            AudioPlayer player = manager.createPlayer();
+            player.playTrack(new YoutubeAudioTrack(new AudioTrackInfo("tone", "test", DURATION_MS, "aaaaaaaaaaa", false, ""),
+                new YoutubeAudioSourceManager(client)));
+
+            while (player.provide(5, TimeUnit.SECONDS) != null) ;
+
+            Assertions.assertTrue(sabrRequests.get() > 1, "SABR requests did not fail");
+            Assertions.assertFalse(client.suspended, "A network failure suspended SABR");
+        } finally {
+            manager.shutdown();
+            server.stop(0);
+        }
+    }
+
+    @Test
     public void tvSkipsTokensWhileSabrIsSuspended() throws Exception {
         SignedInTv client = new SignedInTv();
 

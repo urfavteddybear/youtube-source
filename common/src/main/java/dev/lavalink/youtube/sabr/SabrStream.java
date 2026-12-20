@@ -273,7 +273,8 @@ public class SabrStream extends SeekableInputStream {
             }
         }
 
-        throw new SabrException("SABR request failed: " + lastError.getMessage(), lastError);
+        // Not a SabrException: a network failure says nothing about SABR itself, so it must not suspend it.
+        throw new IOException("SABR request failed: " + lastError.getMessage(), lastError);
     }
 
     /**

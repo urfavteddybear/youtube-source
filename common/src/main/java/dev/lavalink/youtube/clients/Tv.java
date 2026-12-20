@@ -36,7 +36,8 @@ public class Tv extends StreamingNonMusicClient {
     private static final String TV_URL = "https://www.youtube.com/tv";
     private static final long SESSION_REFRESH_INTERVAL = TimeUnit.HOURS.toMillis(1);
 
-    private static final long SABR_SUSPENSION = TimeUnit.HOURS.toMillis(1);
+    // Short, so that SABR is tried again soon: until then every track transcodes itag 18.
+    private static final long SABR_SUSPENSION = TimeUnit.MINUTES.toMillis(10);
 
     private static volatile String livingRoomPoTokenId;
     private static volatile long lastSessionUpdate = -1;
